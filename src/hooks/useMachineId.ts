@@ -13,7 +13,7 @@ const MACHINE_ID_KEY = 'machineId';
  * The machineId is stored in localStorage and reused on subsequent loads.
  */
 export const useMachineId = () => {
-  const [machineId, setMachineId] = useState<string | null>(null);
+  const [machineId, setMachineId] = useState<string | null | undefined>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
