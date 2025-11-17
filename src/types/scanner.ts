@@ -1,4 +1,5 @@
 // TypeScript types for Scanner functionality
+import { FileStructure } from "./neo4j";
 
 export type ScanSource = 'local' | 'drive' | 'sharepoint';
 

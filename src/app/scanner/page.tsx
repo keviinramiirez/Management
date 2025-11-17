@@ -1,18 +1,13 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { useSearchParams, useRouter } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { useDispatch, useSelector } from 'react-redux'
 import {
   Box,
   Container,
   Typography,
-  Card,
-  CardContent,
-  TextField,
-  Button,
   Alert,
-  CircularProgress,
   Tabs,
   Tab,
   Paper,
@@ -20,40 +15,27 @@ import {
 import FolderIcon from '@mui/icons-material/Folder'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import ShareIcon from '@mui/icons-material/Share'
-import ScannerIcon from '@mui/icons-material/Scanner'
-import CheckCircleIcon from '@mui/icons-material/CheckCircle'
-import { setSource, setLoading, setError, setScanResults } from '@/store/slices/scannerSlice'
+import { setSource } from '@/store/slices/scannerSlice'
 import type { ScanSource } from '@/types/scanner'
+import ScanLocalCard from './ScanLocalCard'
+import CollapsibleDirectoryList from './CollapsibleDirectoryList'
+import { usePathname } from 'next/navigation';
 
 // Use Next.js API routes (relative path for same-origin requests)
 const API_URL = '/api'
 
-interface TabPanelProps {
-  children?: React.ReactNode
-  index: number
-  value: number
-}
-
-function TabPanel(props: TabPanelProps) {
-  const { children, value, index, ...other } = props
-  return (
-    <div role="tabpanel" hidden={value !== index} {...other}>
-      {value === index && <Box sx={{ pt: 3 }}>{children}</Box>}
-    </div>
-  )
-}
-
 export default function ScannerPage() {
   const searchParams = useSearchParams()
-  const router = useRouter()
   const dispatch = useDispatch()
+  const pathname = usePathname();
+  console.log('pathname', pathname)
   const { isLoading, error } = useSelector((state: any) => state.scanner)
-  
+
   const [source, setSourceType] = useState<ScanSource>(
     (searchParams.get('source') as ScanSource) || 'local'
   )
   const [tabValue, setTabValue] = useState(0)
-  const [directoryPath, setDirectoryPath] = useState('')
+  // const [directoryPath, setDirectoryPath] = useState('')
 
   useEffect(() => {
     dispatch(setSource(source))
@@ -65,36 +47,37 @@ export default function ScannerPage() {
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
     setTabValue(newValue)
     const sources: ScanSource[] = ['local', 'drive', 'sharepoint']
+    console.log('source', source)
     setSourceType(sources[newValue])
     dispatch(setSource(sources[newValue]))
   }
 
-  const handleLocalScan = async (e: React.FormEvent) => {
-    e.preventDefault()
-    try {
-      dispatch(setLoading(true))
-      dispatch(setError(null))
-      
-      const response = await fetch(`${API_URL}/local/scan`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ directoryPath }),
-      })
+  // const handleLocalScan = async (e: React.FormEvent) => {
+  //   e.preventDefault()
+  //   try {
+  //     dispatch(setLoading(true))
+  //     dispatch(setError(null))
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({ error: 'Failed to scan directory' }))
-        throw new Error(errorData.error || 'Failed to scan directory')
-      }
+  //     const response = await fetch(`${API_URL}/local/scan`, {
+  //       method: 'POST',
+  //       headers: { 'Content-Type': 'application/json' },
+  //       body: JSON.stringify({ directoryPath }),
+  //     })
 
-      const result = await response.json()
-      dispatch(setScanResults(result))
-      router.push('/results')
-    } catch (err) {
-      dispatch(setError(err instanceof Error ? err.message : 'Failed to scan directory'))
-    } finally {
-      dispatch(setLoading(false))
-    }
-  }
+  //     if (!response.ok) {
+  //       const errorData = await response.json().catch(() => ({ error: 'Failed to scan directory' }))
+  //       throw new Error(errorData.error || 'Failed to scan directory')
+  //     }
+
+  //     const result = await response.json()
+  //     dispatch(setScanResults(result))
+  //     router.push('/results')
+  //   } catch (err) {
+  //     dispatch(setError(err instanceof Error ? err.message : 'Failed to scan directory'))
+  //   } finally {
+  //     dispatch(setLoading(false))
+  //   }
+  // }
 
   return (
     <Container maxWidth="md" sx={{ py: 4 }}>
@@ -116,7 +99,14 @@ export default function ScannerPage() {
         </Tabs>
       </Paper>
 
-      <Card>
+      <ScanLocalCard tabValue={tabValue} />
+
+      {pathname === '/scanner' && (
+        <CollapsibleDirectoryList />
+      )}
+
+
+      {/* <Card>
         <CardContent>
           <TabPanel value={tabValue} index={0}>
             <Box>
@@ -185,7 +175,7 @@ export default function ScannerPage() {
             </Box>
           </TabPanel>
         </CardContent>
-      </Card>
+      </Card> */}
     </Container>
   )
 }
