@@ -18,8 +18,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  Checkbox,
-  FormControlLabel,
   Chip,
   Table,
   TableBody,
@@ -27,30 +25,23 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  TextField,
 } from '@mui/material'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import DownloadIcon from '@mui/icons-material/Download'
 import FullscreenIcon from '@mui/icons-material/Fullscreen'
-import FullscreenExitIcon from '@mui/icons-material/FullscreenExit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import DeleteForeverIcon from '@mui/icons-material/DeleteForever'
 import DatabaseIcon from '@mui/icons-material/Storage'
-import FolderOpenIcon from '@mui/icons-material/FolderOpen'
-import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile'
-import UploadIcon from '@mui/icons-material/Upload'
 import CloseIcon from '@mui/icons-material/Close'
 import {
   getNeo4jStats,
   getNeo4jVisualization,
-  getDirectoryFromNeo4j,
-  uploadFilesBatch,
-  getFileRagStatus,
   clearNeo4jGraph,
 } from '@/services/neo4jApi'
 import { formatBytes } from '@/utils/formatters'
-import { useMachineId } from '@/hooks/useMachineId'
-import type { GraphVisualization, GraphStats, FileStructure, GraphNode } from '@/types/neo4j'
+import type { GraphVisualization, GraphStats, GraphNode } from '@/types/neo4j'
+import DirectoryNodeStructure from '@/components/DirectoryNodeStructure'
+import NeoDirectoryStructureCard from '@/components/NeoDirectoryStructureCard'
 
 const NEO4J_API_URL = process.env.NEXT_PUBLIC_NEO4J_API_URL || 'http://localhost:8000'
 
@@ -69,27 +60,14 @@ if (typeof window !== 'undefined') {
 
 export default function RetrievePage() {
   const { scanResults } = useSelector((state: any) => state.scanner)
-  const { machineId } = useMachineId()
-  
   const [graphData, setGraphData] = useState<GraphVisualization>({ nodes: [], links: [] })
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoadingGraph, setIsLoadingGraph] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [stats, setStats] = useState<GraphStats | null>(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deleteAllDialogOpen, setDeleteAllDialogOpen] = useState(false)
-  
-  // Directory structures
-  const [neo4jDirectoryStructure, setNeo4jDirectoryStructure] = useState<FileStructure | null>(null)
-  const [isLoadingNeo4jStructure, setIsLoadingNeo4jStructure] = useState(false)
-  
-  // RAG upload functionality
-  const [selectedForRag, setSelectedForRag] = useState<Record<string, boolean>>({})
-  const [ragStatuses, setRagStatuses] = useState<Record<string, 'complete' | 'partial' | 'none'>>({})
-  const [uploadStatus, setUploadStatus] = useState<Record<string, string>>({})
-  const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0, totalChunks: 0 })
-  
   const networkRef = useRef<any>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const fullscreenContainerRef = useRef<HTMLDivElement>(null)
@@ -97,12 +75,6 @@ export default function RetrievePage() {
   useEffect(() => {
     fetchGraphData()
   }, [])
-
-  useEffect(() => {
-    if (scanResults?.data && machineId) {
-      fetchNeo4jStructure()
-    }
-  }, [scanResults?.data?.fullPath, machineId])
 
   useEffect(() => {
     if (graphData.nodes.length > 0 && containerRef.current && Network && DataSet) {
@@ -118,7 +90,7 @@ export default function RetrievePage() {
 
   const fetchGraphData = async () => {
     try {
-      setIsLoading(true)
+      setIsLoadingGraph(true)
       setError(null)
 
       const statsData = await getNeo4jStats()
@@ -130,46 +102,7 @@ export default function RetrievePage() {
       setError(err instanceof Error ? err.message : 'Failed to fetch graph data')
       setGraphData({ nodes: [], links: [] })
     } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const fetchNeo4jStructure = async () => {
-    if (!scanResults?.data || !machineId) return
-
-    try {
-      setIsLoadingNeo4jStructure(true)
-      const rootFullPath = scanResults.data.fullPath || ''
-      if (!rootFullPath) return
-
-      const result = await getDirectoryFromNeo4j(machineId, rootFullPath)
-      if (result.found && result.structure) {
-        setNeo4jDirectoryStructure(result.structure)
-        await fetchRagStatuses(result.structure)
-      }
-    } catch (error) {
-      console.error('Error fetching Neo4j structure:', error)
-    } finally {
-      setIsLoadingNeo4jStructure(false)
-    }
-  }
-
-  const fetchRagStatuses = async (node: FileStructure) => {
-    if (!machineId) return
-
-    if (node.type === 'file') {
-      const fileKey = `${machineId}:${node.fullPath || node.id}`
-      try {
-        const status = await getFileRagStatus(machineId, node.fullPath || node.id)
-        setRagStatuses((prev) => ({ ...prev, [fileKey]: status.status }))
-      } catch (error) {
-        setRagStatuses((prev) => ({ ...prev, [fileKey]: 'none' }))
-      }
-    }
-    if (node.children && Array.isArray(node.children)) {
-      for (const child of node.children) {
-        await fetchRagStatuses(child)
-      }
+      setIsLoadingGraph(false)
     }
   }
 
@@ -215,10 +148,20 @@ export default function RetrievePage() {
       },
     }
 
+    // Ensure we have nodes before creating network
+    if (nodes.length === 0) {
+      console.warn('No nodes to display');
+      return;
+    }
+
+    console.log('Creating network with', nodes.length, 'nodes and', edges.length, 'edges');
+
+
     if (networkRef.current) {
       networkRef.current.destroy()
     }
 
+    // Create network
     const network = new Network(container, { nodes, edges }, options)
     networkRef.current = network
 
@@ -233,13 +176,36 @@ export default function RetrievePage() {
     network.on('deselectNode', () => {
       setSelectedNode(null)
     })
+
+    return network;
   }
+
+  const exportGraphData = () => {
+    const dataStr = JSON.stringify(graphData, null, 2)
+    const dataBlob = new Blob([dataStr], { type: 'application/json' })
+    const url = URL.createObjectURL(dataBlob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `graph-data-${new Date().toISOString()}.json`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+  }
+
+  const toggleFullscreen = () => {
+    setIsFullscreen(!isFullscreen);
+  };
 
   const deleteNode = async () => {
     if (!selectedNode) return
 
+    if (!confirm(`Are you sure you want to delete "${selectedNode.name}"?\n\nThis will remove the node and all its relationships from Neo4j.`)) {
+      return;
+    }
+
     try {
-      setIsLoading(true)
+      setIsLoadingGraph(true)
       setError(null)
 
       const response = await fetch(`${NEO4J_API_URL}/api/graph/nodes/${selectedNode.id}`, {
@@ -257,13 +223,13 @@ export default function RetrievePage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete node')
     } finally {
-      setIsLoading(false)
+      setIsLoadingGraph(false)
     }
   }
 
   const deleteAllRecords = async () => {
     try {
-      setIsLoading(true)
+      setIsLoadingGraph(true)
       setError(null)
 
       await clearNeo4jGraph()
@@ -273,246 +239,11 @@ export default function RetrievePage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete all records')
     } finally {
-      setIsLoading(false)
+      setIsLoadingGraph(false)
     }
   }
 
-  const buildStableId = (node: FileStructure): string => {
-    if (!machineId) return node.id
-    return `${machineId}:${node.fullPath || node.id}`
-  }
 
-  const getDescendantFileIds = (node: FileStructure): string[] => {
-    const ids: string[] = []
-    if (node.type === 'file') {
-      ids.push(buildStableId(node))
-    }
-    if (node.children) {
-      node.children.forEach((child) => {
-        ids.push(...getDescendantFileIds(child))
-      })
-    }
-    return ids
-  }
-
-  const toggleSelection = (node: FileStructure) => {
-    if (!machineId) return
-    const stableId = buildStableId(node)
-    const isSelected = selectedForRag[stableId] || false
-    const newSelected = !isSelected
-
-    setSelectedForRag((prev) => {
-      const next = { ...prev }
-      if (node.type === 'directory') {
-        const descendantIds = getDescendantFileIds(node)
-        descendantIds.forEach((id) => {
-          next[id] = newSelected
-        })
-        next[stableId] = newSelected
-      } else {
-        next[stableId] = newSelected
-      }
-      return next
-    })
-  }
-
-  const handleUploadDirectory = async (directoryNode: FileStructure) => {
-    if (!machineId) {
-      setUploadStatus((prev) => ({
-        ...prev,
-        [directoryNode.fullPath || directoryNode.id]: 'Error: Machine ID not found',
-      }))
-      return
-    }
-
-    const getSelectedFiles = (node: FileStructure): string[] => {
-      const files: string[] = []
-      const stableId = buildStableId(node)
-
-      if (node.type === 'file' && selectedForRag[stableId]) {
-        files.push(node.fullPath || node.id)
-      }
-
-      if (node.children) {
-        node.children.forEach((child) => {
-          files.push(...getSelectedFiles(child))
-        })
-      }
-
-      return files
-    }
-
-    const selectedFiles = getSelectedFiles(directoryNode)
-
-    if (selectedFiles.length === 0) {
-      setUploadStatus((prev) => ({
-        ...prev,
-        [directoryNode.fullPath || directoryNode.id]: 'No files selected',
-      }))
-      return
-    }
-
-    setUploadProgress({ done: 0, total: selectedFiles.length, totalChunks: 0 })
-    setUploadStatus((prev) => ({
-      ...prev,
-      [directoryNode.fullPath || directoryNode.id]: 'Uploading...',
-    }))
-
-    const BATCH_SIZE = 7
-    let totalChunks = 0
-    let processed = 0
-
-    for (let i = 0; i < selectedFiles.length; i += BATCH_SIZE) {
-      const batch = selectedFiles.slice(i, i + BATCH_SIZE)
-      try {
-        const result = await uploadFilesBatch(machineId, batch)
-        totalChunks += result.created_chunks || 0
-        processed += result.processed_files || 0
-
-        setUploadProgress({
-          done: processed,
-          total: selectedFiles.length,
-          totalChunks: totalChunks,
-        })
-      } catch (error) {
-        console.error(`Error processing batch ${i / BATCH_SIZE + 1}:`, error)
-      }
-    }
-
-    setUploadStatus((prev) => ({
-      ...prev,
-      [directoryNode.fullPath || directoryNode.id]: `Uploaded: ${totalChunks} chunks`,
-    }))
-    setUploadProgress({ done: 0, total: 0, totalChunks: 0 })
-
-    // Refresh structure
-    setTimeout(() => {
-      fetchNeo4jStructure()
-    }, 500)
-
-    setSelectedForRag({})
-  }
-
-  const renderNode = (node: FileStructure, level: number = 0): React.ReactNode => {
-    const isDirectory = node.type === 'directory'
-    const Icon = isDirectory ? FolderOpenIcon : InsertDriveFileIcon
-
-    return (
-      <Box key={node.id} sx={{ ml: level * 2, mb: 1 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Icon sx={{ fontSize: 16, color: isDirectory ? 'primary.main' : 'text.secondary' }} />
-          <Typography variant="body2">{node.name}</Typography>
-          {node.size && <Chip label={formatBytes(node.size)} size="small" variant="outlined" />}
-        </Box>
-        {node.children && node.children.length > 0 && (
-          <Box sx={{ ml: 2, borderLeft: '1px solid', borderColor: 'divider', pl: 1 }}>
-            {node.children.map((child) => renderNode(child, level + 1))}
-          </Box>
-        )}
-      </Box>
-    )
-  }
-
-  const renderNeo4jNodeWithUpload = (node: FileStructure, level: number = 0): React.ReactNode => {
-    const isDirectory = node.type === 'directory'
-    const Icon = isDirectory ? FolderOpenIcon : InsertDriveFileIcon
-    const stableId = buildStableId(node)
-    const isSelected = selectedForRag[stableId] || false
-    const ragStatus = ragStatuses[stableId] || 'none'
-
-    const getRagStatusBadge = () => {
-      if (ragStatus === 'complete') {
-        return <Chip label="RAG" size="small" color="success" />
-      } else if (ragStatus === 'partial') {
-        return <Chip label="RAG Partial" size="small" color="warning" />
-      } else if (ragStatus === 'none') {
-        return <Chip label="Pending RAG" size="small" color="error" />
-      }
-      return <Chip label="RAG Error" size="small" />
-    }
-
-    return (
-      <Box key={node.id} sx={{ ml: level * 2, mb: 1 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Icon sx={{ fontSize: 16, color: isDirectory ? 'primary.main' : 'text.secondary' }} />
-            <Typography variant="body2">{node.name}</Typography>
-            {node.size && <Chip label={formatBytes(node.size)} size="small" variant="outlined" />}
-          </Box>
-          {isDirectory ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={isSelected}
-                    onChange={() => toggleSelection(node)}
-                    size="small"
-                  />
-                }
-                label="Select"
-                sx={{ m: 0 }}
-              />
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<UploadIcon />}
-                onClick={() => handleUploadDirectory(node)}
-                disabled={
-                  !getDescendantFileIds(node).some((id) => selectedForRag[id]) ||
-                  (uploadProgress.total > 0 && uploadProgress.done < uploadProgress.total)
-                }
-              >
-                {uploadProgress.total > 0 && uploadProgress.done < uploadProgress.total
-                  ? `Uploading ${uploadProgress.done}/${uploadProgress.total}`
-                  : 'Upload'}
-              </Button>
-              {uploadStatus[node.fullPath || node.id] && (
-                <Typography variant="caption" color="text.secondary">
-                  {uploadStatus[node.fullPath || node.id]}
-                </Typography>
-              )}
-            </Box>
-          ) : (
-            <Box>
-              {ragStatus === 'none' ? (
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={isSelected}
-                      onChange={() => toggleSelection(node)}
-                      size="small"
-                    />
-                  }
-                  label="Select"
-                  sx={{ m: 0 }}
-                />
-              ) : (
-                getRagStatusBadge()
-              )}
-            </Box>
-          )}
-        </Box>
-        {node.children && node.children.length > 0 && (
-          <Box sx={{ ml: 2, borderLeft: '1px solid', borderColor: 'divider', pl: 1 }}>
-            {node.children.map((child) => renderNeo4jNodeWithUpload(child, level + 1))}
-          </Box>
-        )}
-      </Box>
-    )
-  }
-
-  const exportGraphData = () => {
-    const dataStr = JSON.stringify(graphData, null, 2)
-    const dataBlob = new Blob([dataStr], { type: 'application/json' })
-    const url = URL.createObjectURL(dataBlob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `graph-data-${new Date().toISOString()}.json`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
-  }
 
   return (
     <Container maxWidth="xl" sx={{ py: 4 }}>
@@ -538,7 +269,7 @@ export default function RetrievePage() {
             variant="outlined"
             startIcon={<RefreshIcon />}
             onClick={fetchGraphData}
-            disabled={isLoading}
+            disabled={isLoadingGraph}
           >
             Refresh
           </Button>
@@ -615,7 +346,7 @@ export default function RetrievePage() {
               <Typography variant="h6" sx={{ mb: 2 }}>
                 Graph Visualization
               </Typography>
-              {isLoading ? (
+              {isLoadingGraph ? (
                 <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
                   <CircularProgress />
                 </Box>
@@ -690,7 +421,7 @@ export default function RetrievePage() {
                       color="error"
                       startIcon={<DeleteIcon />}
                       onClick={() => setDeleteDialogOpen(true)}
-                      disabled={isLoading}
+                      disabled={isLoadingGraph}
                       fullWidth
                     >
                       Delete Node
@@ -700,7 +431,7 @@ export default function RetrievePage() {
                       color="error"
                       startIcon={<DeleteForeverIcon />}
                       onClick={() => setDeleteAllDialogOpen(true)}
-                      disabled={isLoading}
+                      disabled={isLoadingGraph}
                       fullWidth
                     >
                       Delete All Records
@@ -726,12 +457,13 @@ export default function RetrievePage() {
           <Card>
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                <Typography variant="h6">Directory Structure (Scanned)</Typography>
+                <Typography variant="subtitle1" whiteSpace="nowrap" fontWeight={600}>Directory Structure (Scanned)</Typography>
                 <Chip label="LOCAL" size="small" />
               </Box>
               <Paper variant="outlined" sx={{ p: 2, maxHeight: 400, overflow: 'auto' }}>
                 {scanResults?.data ? (
-                  renderNode(scanResults.data)
+                  // renderNode(scanResults.data)
+                  <DirectoryNodeStructure node={scanResults.data} />
                 ) : (
                   <Box sx={{ textAlign: 'center', py: 4 }}>
                     <DatabaseIcon sx={{ fontSize: 48, color: 'text.secondary', mb: 2 }} />
@@ -746,30 +478,7 @@ export default function RetrievePage() {
         </Grid>
 
         <Grid item xs={12} md={6}>
-          <Card>
-            <CardContent>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                <Typography variant="h6">Directory Structure (Neo4j)</Typography>
-                <Chip label="NEO4J DB" size="small" color="primary" />
-                {isLoadingNeo4jStructure && <CircularProgress size={20} />}
-              </Box>
-              <Paper variant="outlined" sx={{ p: 2, maxHeight: 400, overflow: 'auto' }}>
-                {neo4jDirectoryStructure ? (
-                  renderNeo4jNodeWithUpload(neo4jDirectoryStructure)
-                ) : (
-                  <Box sx={{ textAlign: 'center', py: 4 }}>
-                    <DatabaseIcon sx={{ fontSize: 48, color: 'text.secondary', mb: 2 }} />
-                    <Typography variant="body2" color="text.secondary">
-                      Directory not found in Neo4j
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-                      Store the directory to Neo4j to see it here
-                    </Typography>
-                  </Box>
-                )}
-              </Paper>
-            </CardContent>
-          </Card>
+          <NeoDirectoryStructureCard scanResults={scanResults} />
         </Grid>
       </Grid>
 
@@ -829,8 +538,8 @@ export default function RetrievePage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteDialogOpen(false)}>Cancel</Button>
-          <Button onClick={deleteNode} color="error" variant="contained" disabled={isLoading}>
-            {isLoading ? 'Deleting...' : 'Delete'}
+          <Button onClick={deleteNode} color="error" variant="contained" disabled={isLoadingGraph}>
+            {isLoadingGraph ? 'Deleting...' : 'Delete'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -848,8 +557,8 @@ export default function RetrievePage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteAllDialogOpen(false)}>Cancel</Button>
-          <Button onClick={deleteAllRecords} color="error" variant="contained" disabled={isLoading}>
-            {isLoading ? 'Clearing...' : 'Delete All'}
+          <Button onClick={deleteAllRecords} color="error" variant="contained" disabled={isLoadingGraph}>
+            {isLoadingGraph ? 'Clearing...' : 'Delete All'}
           </Button>
         </DialogActions>
       </Dialog>

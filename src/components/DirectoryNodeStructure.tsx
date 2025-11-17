@@ -147,6 +147,7 @@ const DirectoryNodeStructure = ({ node, level = 0, isSelectableForUpload = false
                                                 size="small"
                                                 checked={isSelected}
                                                 onChange={() => toggleSelection(node, machineId)}
+                                                style={{ padding: 0 }}
                                             />
                                         }
                                         label={

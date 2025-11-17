@@ -20,6 +20,7 @@ import {
     Chip,
     CircularProgress,
     Stack,
+    Paper,
 } from '@mui/material';
 // import StorageIcon from '@mui/icons-material/Storage';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
@@ -266,59 +267,43 @@ const NeoDirectoryStructureCard = ({ scanResults }: {
 
     {/* Directory Structure from Neo4j */ }
     return (
-        <Card sx={{ display: 'flex', flexDirection: 'column' }}>
-            <CardHeader
-                title={
-                    <Stack direction="row" spacing={1} alignItems="center">
-                        <Typography variant="subtitle1" fontWeight={600}>
-                            Directory Structure (Neo4j)
-                        </Typography>
-                        <Chip
-                            label="NEO4J DB"
-                            size="small"
-                            color="primary"
-                            variant="outlined"
-                        />
-                        {isLoadingNeo4jStructure && !neo4jDirectoryStructure && (
-                            <LoopIcon fontSize="small" />
-                        )}
-                    </Stack>
-                }
-                action={handleUploadButton(neo4jDirectoryStructure || null)}
-            />
-            <CardContent sx={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                <Box
-                    sx={{
-                        // maxHeight: 384,
-                        overflowY: 'auto',
-                        pr: 1,
-                    }}
-                >
+        <Card>
+            <CardContent>
+                <CardHeader
+                    style={{ paddingTop: '0' }}
+                    title={
+                        <Stack direction="row" spacing={1} alignItems="center">
+                            <Typography variant="subtitle1" whiteSpace="nowrap" fontWeight={600}>
+                                Directory Structure (Neo4j)
+                            </Typography>
+                            <Chip
+                                label="NEO4J DB"
+                                size="small"
+                                color="primary"
+                                variant="outlined"
+                            />
+                            {isLoadingNeo4jStructure && !neo4jDirectoryStructure && (
+                                <LoopIcon fontSize="small" />
+                            )}
+                        </Stack>
+                    }
+                    action={handleUploadButton(neo4jDirectoryStructure || null)}
+                />
+                <Paper variant="outlined" sx={{ p: 2, maxHeight: 400, overflow: 'auto' }}>
                     {neo4jDirectoryStructure ? (
                         <DirectoryNodeStructure
                             node={neo4jDirectoryStructure}
                             isSelectableForUpload={true}
                         />
                     ) : (
-                        <Box
-                            sx={{
-                                textAlign: 'center',
-                                py: 4,
-                                color: 'text.secondary',
-                            }}
-                        >
-                            <DatabaseIcon
-                                sx={{ fontSize: 48, mb: 1.5, opacity: 0.5 }}
-                            />
-                            <Typography variant="body2">
-                                Directory not found in Neo4j
-                            </Typography>
-                            <Typography variant="caption" display="block" mt={0.5}>
-                                Store the directory to Neo4j to see it here.
+                        <Box sx={{ textAlign: 'center', py: 4 }}>
+                            <DatabaseIcon sx={{ fontSize: 48, color: 'text.secondary', mb: 2 }} />
+                            <Typography variant="body2" color="text.secondary">
+                                No scan results available
                             </Typography>
                         </Box>
                     )}
-                </Box>
+                </Paper>
             </CardContent>
         </Card>
     )

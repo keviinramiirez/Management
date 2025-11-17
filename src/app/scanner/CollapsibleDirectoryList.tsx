@@ -85,6 +85,7 @@ const CollapsibleDirectoryList = () => {
         const isDirectory = node.type === 'directory';
         const isOpen = !!open[node.id];
         const Icon = isDirectory ? FolderOpenIcon : InsertDriveFileIcon;
+        const bytes = node.size;
 
         return (
             <>
@@ -119,9 +120,9 @@ const CollapsibleDirectoryList = () => {
                                 <Typography variant="body2" fontWeight={500}>
                                     {node.name}
                                 </Typography>
-                                {typeof node.size === 'number' && (
+                                {typeof bytes === 'number' && (
                                     <Typography variant="caption" color="text.secondary">
-                                        ({formatBytes(node.size)})
+                                        ({formatBytes(bytes)})
                                     </Typography>
                                 )}
                             </Stack>
