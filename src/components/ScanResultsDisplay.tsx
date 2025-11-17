@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import { useState } from 'react'
 import {
   Box,
   Typography,
@@ -21,12 +21,9 @@ import {
 import DownloadIcon from '@mui/icons-material/Download'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
-import FolderOpenIcon from '@mui/icons-material/FolderOpen'
-import FileIcon from '@mui/icons-material/InsertDriveFile'
 import DatabaseIcon from '@mui/icons-material/Storage'
 import UploadIcon from '@mui/icons-material/Upload'
 import NetworkIcon from '@mui/icons-material/AccountTree'
-import { formatBytes } from '@/utils/formatters'
 import {
   storeInNeo4j,
   getNeo4jStats,
@@ -38,6 +35,10 @@ import {
 } from '@/services/neo4jApi'
 import { useMachineId } from '@/hooks/useMachineId'
 import type { FileStructure } from '@/types/neo4j'
+import { useDispatch, useSelector } from 'react-redux'
+import { setNeo4jDirectoryStructure, setRagStatuses, setSelectedForRag, setUploadStatus, } from '@/store/slices/neoSlice'
+import DirectoryNodeStructure from './DirectoryNodeStructure'
+import NeoDirectoryStructureCard from './NeoDirectoryStructureCard'
 
 interface ScanResults {
   data: FileStructure
@@ -61,17 +62,11 @@ export default function ScanResultsDisplay({
   onScanAgain,
 }: ScanResultsDisplayProps) {
   const { machineId } = useMachineId()
-  
+  const { neo4jDirectoryStructure } = useSelector((state: any) => state.neo);
   const [copied, setCopied] = useState(false)
   const [neo4jStatus, setNeo4jStatus] = useState<any>(null)
   const [isStoring, setIsStoring] = useState(false)
   const [storeMessage, setStoreMessage] = useState('')
-  const [neo4jDirectoryStructure, setNeo4jDirectoryStructure] = useState<FileStructure | null>(null)
-  const [isLoadingNeo4jStructure, setIsLoadingNeo4jStructure] = useState(false)
-  const [selectedForRag, setSelectedForRag] = useState<Record<string, boolean>>({})
-  const [ragStatuses, setRagStatuses] = useState<Record<string, 'complete' | 'partial' | 'none'>>({})
-  const [uploadStatus, setUploadStatus] = useState<Record<string, string>>({})
-  const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0, totalChunks: 0 })
   const [relationshipSettings, setRelationshipSettings] = useState({
     similarity_threshold: 0.7,
     top_k: 10,
@@ -80,57 +75,7 @@ export default function ScanResultsDisplay({
   })
   const [isCreatingRelationships, setIsCreatingRelationships] = useState(false)
   const [relationshipStatus, setRelationshipStatus] = useState<Record<string, string>>({})
-
-  useEffect(() => {
-    if (scanResults?.data && machineId) {
-      fetchNeo4jStructure()
-    }
-  }, [scanResults?.data?.fullPath, machineId])
-
-  const fetchNeo4jStructure = async () => {
-    if (!scanResults?.data || !machineId) return
-
-    try {
-      setIsLoadingNeo4jStructure(true)
-      const rootFullPath = scanResults.data.fullPath || ''
-      if (!rootFullPath) return
-
-      const result = await getDirectoryFromNeo4j(machineId, rootFullPath)
-      if (result.found && result.structure) {
-        setNeo4jDirectoryStructure(result.structure)
-
-        // Fetch RAG statuses for all files
-        const fetchRagStatuses = async (node: FileStructure) => {
-          if (node.type === 'file') {
-            const fileKey = buildStableId(machineId, node)
-            try {
-              const status = await getFileRagStatus(machineId, node.fullPath || node.id)
-              setRagStatuses(prev => ({ ...prev, [fileKey]: status.status }))
-            } catch (error) {
-              console.error(`Error fetching RAG status for ${node.fullPath}:`, error)
-              setRagStatuses(prev => ({ ...prev, [fileKey]: 'none' }))
-            }
-          }
-          if (node.children && Array.isArray(node.children)) {
-            for (const child of node.children) {
-              await fetchRagStatuses(child)
-            }
-          }
-        }
-
-        // Clear existing state
-        setRagStatuses({})
-        setSelectedForRag({})
-
-        // Fetch RAG statuses for all files
-        await fetchRagStatuses(result.structure)
-      }
-    } catch (error) {
-      console.error('Error fetching Neo4j structure:', error)
-    } finally {
-      setIsLoadingNeo4jStructure(false)
-    }
-  }
+  const dispatch = useDispatch();
 
   const handleCopy = () => {
     const dataStr = JSON.stringify(scanResults.data, null, 2)
@@ -163,6 +108,7 @@ export default function ScanResultsDisplay({
       setIsStoring(true)
       setStoreMessage('Storing directory in Neo4j…')
 
+      // Check Neo4j health first
       const health = await checkNeo4jHealth()
       if (!health.neo4j_connected) {
         setStoreMessage('❌ Neo4j database is not connected')
@@ -170,7 +116,9 @@ export default function ScanResultsDisplay({
         return
       }
 
-      const result = await storeInNeo4j(
+      // Store the file structure as metadata only (no RAG nodes, no chunks)
+      // const result = 
+      await storeInNeo4j(
         scanResults.data,
         scanResults.metadata || {},
         {},
@@ -178,63 +126,59 @@ export default function ScanResultsDisplay({
         true // metadata only for now
       )
 
-      setStoreMessage('✅ Directory stored in Neo4j (metadata only).')
-      const stats = await getNeo4jStats()
-      setNeo4jStatus(stats)
-      
-      // Refresh structure with RAG statuses
-      await new Promise(resolve => setTimeout(resolve, 500))
-      await fetchNeo4jStructure()
-    } catch (error) {
-      setStoreMessage(`❌ Error storing in Neo4j: ${error instanceof Error ? error.message : 'Unknown error'}`)
-    } finally {
-      setIsStoring(false)
-    }
-  }
+      setStoreMessage('✅ Directory stored in Neo4j (metadata only).');
 
-  // Helper to build stable ID for files and folders
-  const buildStableId = (machineId: string, node: FileStructure): string => {
-    return `${machineId}:${node.fullPath || node.id}`
-  }
+      // Get updated stats
+      const stats = await getNeo4jStats();
+      setNeo4jStatus(stats);
 
-  // Get all descendant file IDs (recursive)
-  const getDescendantFileIds = (node: FileStructure, machineId: string): string[] => {
-    const ids: string[] = []
-    if (node.type === 'file') {
-      ids.push(buildStableId(machineId, node))
-    }
-    if (node.children) {
-      node.children.forEach(child => {
-        ids.push(...getDescendantFileIds(child, machineId))
-      })
-    }
-    return ids
-  }
+      // Refresh Neo4j directory structure after storing
+      // Add a small delay to ensure Neo4j transaction is committed
+      const rootFullPath = scanResults.data.fullPath || '';
+      if (rootFullPath) {
+        // Wait a bit to ensure Neo4j has committed the transaction
+        await new Promise(resolve => setTimeout(resolve, 500));
 
-  // Toggle selection for a node (recursive for folders)
-  const toggleSelection = (node: FileStructure, machineId: string) => {
-    const stableId = buildStableId(machineId, node)
-    const isSelected = selectedForRag[stableId] || false
-    const newSelected = !isSelected
+        try {
+          const neo4jResult = await getDirectoryFromNeo4j(machineId, rootFullPath);
+          if (neo4jResult.found && neo4jResult.structure) {
+            dispatch(setNeo4jDirectoryStructure(neo4jResult.structure));
 
-    setSelectedForRag(prev => {
-      const next = { ...prev }
+            // Fetch RAG statuses for all files
+            const fetchRagStatuses = async (node: FileStructure) => {
+              if (node.type === 'file') {
+                const fileKey = `${machineId}:${node.fullPath || node.id}`;
+                try {
+                  const status = await getFileRagStatus(machineId, node.fullPath || node.id);
+                  dispatch(setRagStatuses({ fileKey: fileKey, status: status.status }))
+                } catch (error) {
+                  console.error(`Error fetching RAG status for ${node.fullPath}:`, error);
+                  dispatch(setRagStatuses({ fileKey: 'none', status: 'none' }))
+                }
+              }
+              if (node.children && Array.isArray(node.children)) {
+                for (const child of node.children) {
+                  await fetchRagStatuses(child);
+                }
+              }
+            };
 
-      if (node.type === 'directory') {
-        // For folders, select/deselect all descendants
-        const descendantIds = getDescendantFileIds(node, machineId)
-        descendantIds.forEach(id => {
-          next[id] = newSelected
-        })
-        // Also select the folder itself
-        next[stableId] = newSelected
-      } else {
-        // For files, just toggle
-        next[stableId] = newSelected
+            // Clear existing state
+            dispatch(setRagStatuses({}));
+            dispatch(setSelectedForRag({}));
+
+            // Fetch RAG statuses for all files
+            await fetchRagStatuses(neo4jResult.structure);
+          }
+        } catch (error) {
+          console.error('Error refreshing Neo4j structure:', error);
+        }
       }
-
-      return next
-    })
+    } catch (error: any) {
+      setStoreMessage(`❌ Error storing in Neo4j: ${error.response?.data?.detail || error.message}`);
+    } finally {
+      setIsStoring(false);
+    }
   }
 
   const handleCreateSemanticRelationships = async (directoryNode: FileStructure) => {
@@ -250,7 +194,7 @@ export default function ScanResultsDisplay({
 
       const res = await createSemanticRelationships(machineId, directoryPath, {
         similarity_threshold: relationshipSettings.similarity_threshold,
-        top_k: relationshipSettings.top_k || null,
+        top_k: relationshipSettings.top_k,
         same_directory_only: relationshipSettings.same_directory_only,
         same_document_only: relationshipSettings.same_document_only,
       })
@@ -286,223 +230,6 @@ export default function ScanResultsDisplay({
     } catch (error) {
       setNeo4jStatus({ status: 'unhealthy', neo4j_connected: false, error: error instanceof Error ? error.message : 'Unknown error' })
     }
-  }
-
-  const handleUploadDirectory = async (directoryNode: FileStructure) => {
-    if (!machineId) {
-      setUploadStatus(prev => ({ ...prev, [directoryNode.fullPath || directoryNode.id]: 'Error: Machine ID not found' }))
-      return
-    }
-
-    // Build flat list of all selected FILES (expand folders to their file descendants)
-    const getSelectedFiles = (node: FileStructure): string[] => {
-      const files: string[] = []
-      const stableId = buildStableId(machineId, node)
-
-      if (node.type === 'file' && selectedForRag[stableId]) {
-        files.push(node.fullPath || node.id)
-      }
-
-      if (node.children) {
-        node.children.forEach(child => {
-          files.push(...getSelectedFiles(child))
-        })
-      }
-
-      return files
-    }
-
-    const selectedFiles = getSelectedFiles(directoryNode)
-
-    if (selectedFiles.length === 0) {
-      setUploadStatus(prev => ({ ...prev, [directoryNode.fullPath || directoryNode.id]: 'No files selected' }))
-      return
-    }
-
-    // Initialize progress
-    setUploadProgress({ done: 0, total: selectedFiles.length, totalChunks: 0 })
-    setUploadStatus(prev => ({ ...prev, [directoryNode.fullPath || directoryNode.id]: 'Uploading...' }))
-
-    // Process files in batches (batch size: 7)
-    const BATCH_SIZE = 7
-    let totalChunks = 0
-    let processed = 0
-    const allErrors: string[] = []
-
-    try {
-      for (let i = 0; i < selectedFiles.length; i += BATCH_SIZE) {
-        const batch = selectedFiles.slice(i, i + BATCH_SIZE)
-
-        try {
-          console.log(`Uploading batch ${i / BATCH_SIZE + 1}:`, batch)
-          const result = await uploadFilesBatch(machineId, batch)
-          console.log('Upload result:', result)
-          
-          totalChunks += result.created_chunks || 0
-          processed += result.processed_files || 0
-
-          // Collect errors if any
-          if (result.errors && result.errors.length > 0) {
-            console.error('Upload errors:', result.errors)
-            result.errors.forEach((err: any) => {
-              const errorMsg = `${err.file_path}: ${err.error}`
-              console.error(errorMsg)
-              allErrors.push(errorMsg)
-            })
-          }
-
-          setUploadProgress({
-            done: processed,
-            total: selectedFiles.length,
-            totalChunks: totalChunks
-          })
-        } catch (error) {
-          console.error(`Error processing batch ${i / BATCH_SIZE + 1}:`, error)
-          const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-          allErrors.push(`Batch ${i / BATCH_SIZE + 1}: ${errorMessage}`)
-        }
-      }
-
-      // Update status with total chunks and any errors
-      let statusMessage = ''
-      if (totalChunks === 0 && processed === 0) {
-        if (allErrors.length > 0) {
-          statusMessage = `No chunks created. Errors: ${allErrors.slice(0, 3).join('; ')}${allErrors.length > 3 ? '...' : ''}`
-        } else {
-          statusMessage = 'No chunks created. Make sure files are stored in Neo4j first (click "Store in Neo4j" button) and file paths are correct.'
-        }
-      } else {
-        statusMessage = `Uploaded: ${totalChunks} chunks from ${processed} files`
-        if (allErrors.length > 0) {
-          statusMessage += `. ${allErrors.length} error(s): ${allErrors.slice(0, 2).join('; ')}${allErrors.length > 2 ? '...' : ''}`
-        }
-      }
-      setUploadStatus(prev => ({ ...prev, [directoryNode.fullPath || directoryNode.id]: statusMessage }))
-      setUploadProgress({ done: 0, total: 0, totalChunks: 0 })
-
-      // Refresh Neo4j structure to reflect which files now have RAG
-      await fetchNeo4jStructure()
-
-      // Clear selections after successful upload
-      setSelectedForRag({})
-    } catch (e: any) {
-      setUploadStatus(prev => ({ ...prev, [directoryNode.fullPath || directoryNode.id]: `Error: ${e.response?.data?.detail || e.message}` }))
-      setUploadProgress({ done: 0, total: 0, totalChunks: 0 })
-    }
-  }
-
-  const renderDirectoryTree = (node: FileStructure, level: number = 0): React.ReactNode => {
-    const isDirectory = node.type === 'directory'
-    const Icon = isDirectory ? FolderOpenIcon : FileIcon
-
-    return (
-      <Box key={node.id} sx={{ ml: level * 2, mb: 1 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Icon sx={{ fontSize: 16, color: isDirectory ? 'primary.main' : 'text.secondary' }} />
-          <Typography variant="body2">{node.name}</Typography>
-          {node.size && (
-            <Chip label={formatBytes(node.size)} size="small" variant="outlined" />
-          )}
-        </Box>
-        {node.children && node.children.length > 0 && (
-          <Box sx={{ ml: 2, borderLeft: '1px solid', borderColor: 'divider', pl: 1 }}>
-            {node.children.map((child) => renderDirectoryTree(child, level + 1))}
-          </Box>
-        )}
-      </Box>
-    )
-  }
-
-  const renderNeo4jNodeWithUpload = (node: FileStructure, level: number = 0): React.ReactNode => {
-    const isDirectory = node.type === 'directory'
-    const Icon = isDirectory ? FolderOpenIcon : FileIcon
-    const stableId = buildStableId(machineId || '', node)
-    const isSelected = selectedForRag[stableId] || false
-    const ragStatus = ragStatuses[stableId] || 'none'
-
-    // Get RAG status badge
-    const getRagStatusBadge = () => {
-      if (ragStatus === 'complete') {
-        return <Chip label="RAG" size="small" color="success" />
-      } else if (ragStatus === 'partial') {
-        return <Chip label="RAG Partial" size="small" color="warning" />
-      } else {
-        return null
-      }
-    }
-
-    return (
-      <Box key={node.id} sx={{ ml: level * 2, mb: 1 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Icon sx={{ fontSize: 16, color: isDirectory ? 'primary.main' : 'text.secondary' }} />
-            <Typography variant="body2">{node.name}</Typography>
-            {node.size && (
-              <Chip label={formatBytes(node.size)} size="small" variant="outlined" />
-            )}
-          </Box>
-          {isDirectory ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={isSelected}
-                    onChange={() => toggleSelection(node, machineId || '')}
-                    size="small"
-                  />
-                }
-                label="Select"
-                sx={{ m: 0 }}
-              />
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => handleUploadDirectory(node)}
-                disabled={
-                  (() => {
-                    const hasSelectedFiles = getDescendantFileIds(node, machineId || '').some(id => selectedForRag[id])
-                    return !hasSelectedFiles || (uploadProgress.total > 0 && uploadProgress.done < uploadProgress.total)
-                  })()
-                }
-                startIcon={uploadProgress.total > 0 && uploadProgress.done < uploadProgress.total ? <CircularProgress size={16} /> : <UploadIcon />}
-              >
-                {uploadProgress.total > 0 && uploadProgress.done < uploadProgress.total
-                  ? `Uploading… ${uploadProgress.done}/${uploadProgress.total}`
-                  : 'Upload Documents'}
-              </Button>
-              {uploadStatus[node.fullPath || node.id] && (
-                <Typography variant="caption" color="text.secondary">
-                  {uploadStatus[node.fullPath || node.id]}
-                </Typography>
-              )}
-            </Box>
-          ) : (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              {ragStatus === 'none' ? (
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={isSelected}
-                      onChange={() => toggleSelection(node, machineId || '')}
-                      size="small"
-                    />
-                  }
-                  label="Not RAG"
-                  sx={{ m: 0 }}
-                />
-              ) : (
-                getRagStatusBadge()
-              )}
-            </Box>
-          )}
-        </Box>
-        {node.children && node.children.length > 0 && (
-          <Box sx={{ ml: 2, borderLeft: '1px solid', borderColor: 'divider', pl: 1 }}>
-            {node.children.map((child) => renderNeo4jNodeWithUpload(child, level + 1))}
-          </Box>
-        )}
-      </Box>
-    )
   }
 
   return (
@@ -579,11 +306,12 @@ export default function ScanResultsDisplay({
       <Grid container spacing={3} sx={{ mb: 3 }}>
         {/* Scanned Directory */}
         <Grid item xs={12} md={6}>
-          <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+          {/* <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}> */}
+          <Card sx={{ display: 'flex', flexDirection: 'column' }}>
             <CardContent sx={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography variant="h6">Directory Structure (Scanned)</Typography>
+                  <Typography variant="subtitle1" whiteSpace="nowrap">Directory Structure (Scanned)</Typography>
                   <Chip label="LOCAL" size="small" sx={{ bgcolor: 'grey.200', color: 'grey.700' }} />
                 </Box>
                 <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
@@ -615,53 +343,14 @@ export default function ScanResultsDisplay({
                 </Alert>
               )}
               <Paper variant="outlined" sx={{ p: 2, flex: 1, minHeight: 400, maxHeight: 400, overflow: 'auto', bgcolor: 'grey.50', display: 'flex', flexDirection: 'column' }}>
-                {renderDirectoryTree(scanResults.data)}
+                <DirectoryNodeStructure node={scanResults.data} />
               </Paper>
             </CardContent>
           </Card>
         </Grid>
-
-        {/* Neo4j Directory */}
+        {/* Render selectable Neo4j directory structure with upload button */}
         <Grid item xs={12} md={6}>
-          <Card sx={{ bgcolor: 'info.50', height: '100%', display: 'flex', flexDirection: 'column' }}>
-            <CardContent sx={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography variant="h6">Directory Structure (Neo4j)</Typography>
-                  <Chip label="NEO4J DB" size="small" sx={{ bgcolor: 'info.200', color: 'info.700' }} />
-                  {isLoadingNeo4jStructure && (
-                    <Typography variant="caption" color="text.secondary">
-                      Loading...
-                    </Typography>
-                  )}
-                </Box>
-                <DatabaseIcon color="primary" />
-              </Box>
-
-              {isLoadingNeo4jStructure ? (
-                <Paper variant="outlined" sx={{ p: 2, flex: 1, minHeight: 400, maxHeight: 400, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-                  <CircularProgress />
-                </Paper>
-              ) : neo4jDirectoryStructure ? (
-                <Paper variant="outlined" sx={{ p: 2, flex: 1, minHeight: 400, maxHeight: 400, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
-                  <Typography variant="subtitle2" sx={{ mb: 1 }}>Neo4j Directory Structure</Typography>
-                  <Box sx={{ flex: 1, overflow: 'auto' }}>
-                    {renderNeo4jNodeWithUpload(neo4jDirectoryStructure)}
-                  </Box>
-                </Paper>
-              ) : (
-                <Paper variant="outlined" sx={{ p: 2, flex: 1, minHeight: 400, maxHeight: 400, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
-                  <DatabaseIcon sx={{ fontSize: 48, color: 'text.secondary', mb: 2 }} />
-                  <Typography variant="body2" color="text.secondary">
-                    Directory not found in Neo4j
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Store the directory to Neo4j to see it here
-                  </Typography>
-                </Paper>
-              )}
-            </CardContent>
-          </Card>
+          <NeoDirectoryStructureCard scanResults={scanResults} />
         </Grid>
       </Grid>
 
@@ -699,7 +388,7 @@ export default function ScanResultsDisplay({
                   onChange={(e) =>
                     setRelationshipSettings(prev => ({
                       ...prev,
-                      top_k: e.target.value ? parseInt(e.target.value) : null,
+                      top_k: e.target.value ? parseInt(e.target.value, 10) : prev.top_k,
                     }))
                   }
                   placeholder="No limit"
